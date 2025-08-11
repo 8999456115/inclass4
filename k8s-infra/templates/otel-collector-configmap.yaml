@@ -1,0 +1,49 @@
+{{- if .Values.otelCollector.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "k8s-infra.fullname" . }}-otel-collector-config
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "k8s-infra.labels" . | nindent 4 }}
+    app.kubernetes.io/component: otel-collector
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+    
+    processors:
+      batch:
+        timeout: 1s
+        send_batch_size: 1024
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 1500
+    
+    exporters:
+      otlp:
+        endpoint: {{ .Values.otelCollector.upstream.endpoint }}
+        protocol: {{ .Values.otelCollector.upstream.protocol }}
+        tls:
+          insecure: true
+    
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [batch, memory_limiter]
+          exporters: [otlp]
+        metrics:
+          receivers: [otlp]
+          processors: [batch, memory_limiter]
+          exporters: [otlp]
+        logs:
+          receivers: [otlp]
+          processors: [batch, memory_limiter]
+          exporters: [otlp]
+{{- end }}

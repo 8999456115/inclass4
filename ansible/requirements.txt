@@ -1,0 +1,2 @@
+kubernetes.core>=2.4.0
+community.kubernetes>=4.0.0

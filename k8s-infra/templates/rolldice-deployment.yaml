@@ -1,0 +1,63 @@
+{{- if .Values.rolldice.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "k8s-infra.fullname" . }}-rolldice
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "k8s-infra.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rolldice
+spec:
+  replicas: {{ .Values.rolldice.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "k8s-infra.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: rolldice
+  template:
+    metadata:
+      labels:
+        {{- include "k8s-infra.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: rolldice
+      {{- if .Values.rolldice.instrumentation.enabled }}
+      annotations:
+        instrumentation.opentelemetry.io/inject-java: "true"
+        instrumentation.opentelemetry.io/container-names: "rolldice"
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "k8s-infra.serviceAccountName" . }}
+      containers:
+      - name: rolldice
+        image: "{{ .Values.rolldice.image.repository }}:{{ .Values.rolldice.image.tag }}"
+        imagePullPolicy: {{ .Values.rolldice.image.pullPolicy }}
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        {{- if .Values.rolldice.instrumentation.enabled }}
+        env:
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: {{ .Values.rolldice.instrumentation.endpoint }}
+        - name: OTEL_SERVICE_NAME
+          value: "rolldice"
+        - name: OTEL_TRACES_SAMPLER
+          value: "always_on"
+        - name: OTEL_METRICS_EXPORTER
+          value: "otlp"
+        - name: OTEL_LOGS_EXPORTER
+          value: "otlp"
+        {{- end }}
+        resources:
+          {{- toYaml .Values.rolldice.resources | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+          initialDelaySeconds: 5
+          periodSeconds: 5
+{{- end }}

@@ -1,0 +1,17 @@
+apiVersion: v2
+name: k8s-infra
+description: A Helm chart for Kubernetes infrastructure with SigNoz telemetry
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - kubernetes
+  - infrastructure
+  - telemetry
+  - signoz
+home: https://github.com/your-repo/k8s-infra
+sources:
+  - https://github.com/your-repo/k8s-infra
+maintainers:
+  - name: Your Name
+    email: your.email@example.com

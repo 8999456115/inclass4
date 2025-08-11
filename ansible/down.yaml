@@ -1,0 +1,99 @@
+---
+- name: Remove K8S Infra Helm Chart
+  hosts: k8s_cluster
+  become: true
+  vars:
+    helm_chart_name: k8s-infra
+    helm_release_name: k8s-infra
+    helm_namespace: k8s-infra
+
+  tasks:
+    - name: Check if kubectl is available
+      command: kubectl version --client
+      register: kubectl_check
+      failed_when: false
+      changed_when: false
+
+    - name: Fail if kubectl is not available
+      fail:
+        msg: "kubectl is not available. Please install kubectl first."
+      when: kubectl_check.rc != 0
+
+    - name: Check if helm is available
+      command: helm version
+      register: helm_check
+      failed_when: false
+      changed_when: false
+
+    - name: Fail if helm is not available
+      fail:
+        msg: "Helm is not available. Please install Helm first."
+      when: helm_check.rc != 0
+
+    - name: Check if K8S Infra release exists
+      kubernetes.core.helm:
+        name: "{{ helm_release_name }}"
+        namespace: "{{ helm_namespace }}"
+        state: absent
+        purge: true
+      register: helm_uninstall_result
+      failed_when: false
+
+    - name: Display uninstall result
+      debug:
+        msg: "K8S Infra release uninstalled successfully"
+      when: helm_uninstall_result is changed
+
+    - name: Check if OpenTelemetry Operator release exists
+      kubernetes.core.helm:
+        name: opentelemetry-operator
+        namespace: "{{ helm_namespace }}"
+        state: absent
+        purge: true
+      register: otel_operator_uninstall_result
+      failed_when: false
+
+    - name: Display OpenTelemetry Operator uninstall result
+      debug:
+        msg: "OpenTelemetry Operator uninstalled successfully"
+      when: otel_operator_uninstall_result is changed
+
+    - name: Remove OpenTelemetry Operator Helm repository
+      kubernetes.core.helm_repository:
+        name: open-telemetry
+        state: absent
+
+    - name: Wait for all pods to be terminated
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ helm_namespace }}"
+      register: remaining_pods
+      until: remaining_pods.resources | length == 0
+      retries: 30
+      delay: 10
+      failed_when: false
+
+    - name: Remove namespace if empty
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: "{{ helm_namespace }}"
+      when: helm_namespace != "default"
+      failed_when: false
+
+    - name: Display cleanup status
+      debug:
+        msg: |
+          K8S Infra cleanup completed!
+          
+          Removed components:
+          - K8S Infra Helm release
+          - OpenTelemetry Operator
+          - All associated resources
+          - Namespace (if empty)
+          
+          To verify cleanup:
+          kubectl get pods -n {{ helm_namespace }} --all-namespaces
+          kubectl get services -n {{ helm_namespace }} --all-namespaces

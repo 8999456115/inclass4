@@ -1,0 +1,111 @@
+# Default values for k8s-infra
+# This is a YAML-formatted file.
+
+# SigNoz configuration
+signoz:
+  enabled: true
+  endpoint: "http://10.172.27.20:4317"  # TrueNAS SigNoz endpoint
+  serviceName: "k8s-infra"
+
+# OTEL Collector configuration
+otelCollector:
+  enabled: true
+  image:
+    repository: otel/opentelemetry-collector
+    tag: "0.88.0"
+    pullPolicy: IfNotPresent
+  
+  # Upstream OTEL collector configuration
+  upstream:
+    enabled: true
+    endpoint: "http://10.172.27.20:4317"  # TrueNAS SigNoz OTEL collector endpoint
+    protocol: "grpc"
+  
+  # Collector configuration
+  config:
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+    
+    processors:
+      batch:
+        timeout: 1s
+        send_batch_size: 1024
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 1500
+    
+    exporters:
+      otlp:
+        endpoint: "{{ .Values.otelCollector.upstream.endpoint }}"
+        protocol: "{{ .Values.otelCollector.upstream.protocol }}"
+        tls:
+          insecure: true
+    
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [batch, memory_limiter]
+          exporters: [otlp]
+        metrics:
+          receivers: [otlp]
+          processors: [batch, memory_limiter]
+          exporters: [otlp]
+        logs:
+          receivers: [otlp]
+          processors: [batch, memory_limiter]
+          exporters: [otlp]
+
+# Rolldice application configuration
+rolldice:
+  enabled: true
+  image:
+    repository: jwenz723/rolldice
+    tag: "latest"
+    pullPolicy: Always
+  
+  replicaCount: 2
+  
+  service:
+    type: ClusterIP
+    port: 8080
+  
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+  
+  # OTEL instrumentation
+  instrumentation:
+    enabled: true
+    javaagent: true
+    endpoint: "http://{{ include \"k8s-infra.fullname\" . }}-otel-collector:4317"
+
+# Namespace configuration
+namespace:
+  create: true
+  name: "k8s-infra"
+
+# Service account configuration
+serviceAccount:
+  create: true
+  name: "k8s-infra-sa"
+
+# RBAC configuration
+rbac:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "services", "endpoints"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["apps"]
+      resources: ["deployments", "replicasets"]
+      verbs: ["get", "list", "watch"]

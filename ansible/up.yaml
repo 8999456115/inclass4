@@ -1,0 +1,145 @@
+---
+- name: Install K8S Infra Helm Chart
+  hosts: k8s_cluster
+  become: true
+  vars:
+    helm_chart_name: k8s-infra
+    helm_release_name: k8s-infra
+    helm_namespace: k8s-infra
+    signoz_endpoint: "{{ signoz_endpoint | default('http://signoz-otel-collector:4317') }}"
+    signoz_protocol: "{{ signoz_protocol | default('grpc') }}"
+
+  tasks:
+    - name: Check if kubectl is available
+      command: kubectl version --client
+      register: kubectl_check
+      failed_when: false
+      changed_when: false
+
+    - name: Fail if kubectl is not available
+      fail:
+        msg: "kubectl is not available. Please install kubectl first."
+      when: kubectl_check.rc != 0
+
+    - name: Check if helm is available
+      command: helm version
+      register: helm_check
+      failed_when: false
+      changed_when: false
+
+    - name: Fail if helm is not available
+      fail:
+        msg: "Helm is not available. Please install Helm first."
+      when: helm_check.rc != 0
+
+    - name: Create namespace if it doesn't exist
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ helm_namespace }}"
+      when: helm_namespace != "default"
+
+    - name: Add OpenTelemetry Operator Helm repository
+      kubernetes.core.helm_repository:
+        name: open-telemetry
+        repo_url: https://open-telemetry.github.io/opentelemetry-helm-charts
+
+    - name: Update Helm repositories
+      kubernetes.core.helm_repository:
+        name: open-telemetry
+        state: present
+
+    - name: Install OpenTelemetry Operator
+      kubernetes.core.helm:
+        name: opentelemetry-operator
+        chart_ref: open-telemetry/opentelemetry-operator
+        namespace: "{{ helm_namespace }}"
+        state: present
+        create_namespace: true
+
+    - name: Wait for OpenTelemetry Operator to be ready
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ helm_namespace }}"
+        label_selectors:
+          - app.kubernetes.io/name=opentelemetry-operator
+      register: otel_operator_pods
+
+    - name: Wait for OpenTelemetry Operator pods to be running
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ helm_namespace }}"
+        label_selectors:
+          - app.kubernetes.io/name=opentelemetry-operator
+      register: otel_operator_pods_status
+      until: otel_operator_pods_status.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+      retries: 30
+      delay: 10
+
+    - name: Create custom values file for K8S Infra
+      copy:
+        dest: "/tmp/{{ helm_chart_name }}-values.yaml"
+        content: |
+          otelCollector:
+            upstream:
+              endpoint: "{{ signoz_endpoint }}"
+              protocol: "{{ signoz_protocol }}"
+          
+          signoz:
+            endpoint: "{{ signoz_endpoint }}"
+            serviceName: "{{ helm_release_name }}"
+          
+          rolldice:
+            enabled: true
+            instrumentation:
+              enabled: true
+              endpoint: "http://{{ helm_release_name }}-otel-collector:4317"
+
+    - name: Install K8S Infra Helm chart
+      kubernetes.core.helm:
+        name: "{{ helm_release_name }}"
+        chart_ref: "./k8s-infra"
+        namespace: "{{ helm_namespace }}"
+        values: "/tmp/{{ helm_chart_name }}-values.yaml"
+        state: present
+        create_namespace: true
+
+    - name: Wait for K8S Infra pods to be ready
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ helm_namespace }}"
+        label_selectors:
+          - app.kubernetes.io/name={{ helm_chart_name }}
+      register: k8s_infra_pods
+      until: k8s_infra_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+      retries: 30
+      delay: 10
+
+    - name: Display deployment status
+      debug:
+        msg: |
+          K8S Infra deployment completed successfully!
+          
+          Components deployed:
+          - OpenTelemetry Operator
+          - OTEL Collector (configured to send to {{ signoz_endpoint }})
+          - Rolldice Application (with OTEL instrumentation)
+          
+          To check the status:
+          kubectl get pods -n {{ helm_namespace }}
+          kubectl get services -n {{ helm_namespace }}
+          
+          To access SigNoz:
+          - Check your SigNoz installation in TrueNAS
+          - Look for telemetry data from the k8s-infra namespace
+
+    - name: Clean up temporary files
+      file:
+        path: "/tmp/{{ helm_chart_name }}-values.yaml"
+        state: absent
